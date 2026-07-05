@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Nightly Claude Code session digest.
+"""Weekly Claude Code session summary.
 
 Reads new activity from ~/.claude/projects/*/*.jsonl since the last run,
 summarizes each session via the Anthropic API, and emails a combined
-HTML digest grouped by project. Intended to be run once a night by a
+HTML summary grouped by project. Intended to be run once a week by a
 scheduler (see README.md for Windows Task Scheduler setup).
 """
 
@@ -28,19 +28,21 @@ CLAUDE_PROJECTS_DIR = Path(
     os.environ.get("CLAUDE_PROJECTS_DIR", Path.home() / ".claude" / "projects")
 )
 STATE_FILE = Path(
-    os.environ.get("DIGEST_STATE_FILE", Path.home() / ".claude" / "digest_state.json")
+    os.environ.get("SUMMARY_STATE_FILE", Path.home() / ".claude" / "weekly_sum_state.json")
 )
-LOG_FILE = Path(os.environ.get("DIGEST_LOG_FILE", Path.home() / ".claude" / "digest.log"))
-MODEL = os.environ.get("DIGEST_MODEL", "claude-sonnet-5")
+LOG_FILE = Path(
+    os.environ.get("SUMMARY_LOG_FILE", Path.home() / ".claude" / "weekly_sum.log")
+)
+MODEL = os.environ.get("SUMMARY_MODEL", "claude-sonnet-5")
 MAX_TRANSCRIPT_CHARS = 12000
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 GMAIL_ADDRESS = os.environ.get("GMAIL_ADDRESS")
 GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD")
-DIGEST_TO_EMAIL = os.environ.get("DIGEST_TO_EMAIL", "304ocks@gmail.com")
+SUMMARY_TO_EMAIL = os.environ.get("SUMMARY_TO_EMAIL", "304ocks@gmail.com")
 
 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-logger = logging.getLogger("digest")
+logger = logging.getLogger("weekly_sum")
 logger.setLevel(logging.INFO)
 _file_handler = logging.FileHandler(LOG_FILE)
 _file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
@@ -54,7 +56,7 @@ def load_state():
             return json.loads(STATE_FILE.read_text())
         except Exception:
             logger.warning("Could not parse state file %s, starting fresh", STATE_FILE)
-    return {"processed": {}}
+    return {"processed": {}, "last_run_at": None}
 
 
 def save_state(state):
@@ -148,7 +150,7 @@ that are actually supported by the transcript; do not invent content."""
 def summarize_session(client, label, transcript, is_continuation):
     context_note = (
         "This is a continuation of a previous session (only new messages since "
-        "the last digest run are shown below)."
+        "the last weekly summary run are shown below)."
         if is_continuation
         else "This is the transcript of a Claude Code session."
     )
@@ -205,7 +207,7 @@ def render_session_card(session):
     """
 
 
-def render_digest(sessions_by_label, run_date):
+def render_summary(sessions_by_label, period_label):
     if not sessions_by_label:
         return None
     sections = []
@@ -219,20 +221,30 @@ def render_digest(sessions_by_label, run_date):
         )
     body = "".join(sections)
     return f"""<html><body style="font-family:Arial,Helvetica,sans-serif;color:#222;max-width:700px;margin:0 auto;">
-    <h1 style="font-size:20px;">Claude Session Digest &mdash; {run_date}</h1>
+    <h1 style="font-size:20px;">Weekly Claude Session Summary &mdash; {period_label}</h1>
     {body}
     </body></html>"""
 
 
-def send_email(html_body, run_date):
+def send_email(html_body, period_label):
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"Claude Session Digest - {run_date}"
+    msg["Subject"] = f"Weekly Claude Session Summary - {period_label}"
     msg["From"] = GMAIL_ADDRESS
-    msg["To"] = DIGEST_TO_EMAIL
+    msg["To"] = SUMMARY_TO_EMAIL
     msg.attach(MIMEText(html_body, "html"))
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
         server.login(GMAIL_ADDRESS, GMAIL_APP_PASSWORD)
-        server.sendmail(GMAIL_ADDRESS, [DIGEST_TO_EMAIL], msg.as_string())
+        server.sendmail(GMAIL_ADDRESS, [SUMMARY_TO_EMAIL], msg.as_string())
+
+
+def format_period(last_run_at, now):
+    if not last_run_at:
+        return f"through {now:%b %d, %Y}"
+    try:
+        start = datetime.fromisoformat(last_run_at)
+    except ValueError:
+        return f"through {now:%b %d, %Y}"
+    return f"{start:%b %d} – {now:%b %d, %Y}"
 
 
 def main():
@@ -290,33 +302,36 @@ def main():
             )
             updates[key] = total_lines
 
-        run_date = datetime.now().strftime("%Y-%m-%d")
-        html = render_digest(sessions_by_label, run_date)
+        now = datetime.now()
+        period_label = format_period(state.get("last_run_at"), now)
+        html = render_summary(sessions_by_label, period_label)
 
         if not html:
             logger.info("No new session activity since last run; nothing to send")
             return
 
         if dry_run:
-            preview_path = Path("digest_preview.html")
+            preview_path = Path("weekly_sum_preview.html")
             preview_path.write_text(html)
             logger.info(
                 "Dry run: wrote preview to %s (no email sent, state not saved)", preview_path
             )
             return
 
-        send_email(html, run_date)
+        send_email(html, period_label)
         processed.update(updates)
+        state["last_run_at"] = now.isoformat()
         save_state(state)
         session_count = sum(len(v) for v in sessions_by_label.values())
         logger.info(
-            "Digest sent: %d session(s) across %d project(s)",
+            "Weekly summary sent for %s: %d session(s) across %d project(s)",
+            period_label,
             session_count,
             len(sessions_by_label),
         )
 
     except Exception:
-        logger.exception("Digest run failed")
+        logger.exception("Weekly summary run failed")
         sys.exit(1)
 
 

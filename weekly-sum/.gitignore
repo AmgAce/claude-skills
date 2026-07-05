@@ -1,0 +1,7 @@
+.env
+venv/
+weekly_sum_state.json
+weekly_sum.log
+weekly_sum_preview.html
+run_weekly_sum_stdout.log
+__pycache__/
