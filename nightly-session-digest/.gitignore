@@ -1,0 +1,7 @@
+.env
+venv/
+digest_state.json
+digest.log
+digest_preview.html
+run_digest_stdout.log
+__pycache__/
